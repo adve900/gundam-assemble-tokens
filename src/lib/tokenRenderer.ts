@@ -1,17 +1,26 @@
-import type { FactionTeam, TokenItem, TriangleMode } from '../types';
+import type { FactionTeam, RwsNotchMode, TokenItem, TriangleMode } from '../types';
 
 /**
- * Exact sub-pixel verified geometry of the official Gundam Assemble Timeline Token border
- * (normalized to outer white disc radius R = 1.0, center at (0, 0)).
+ * Exact sub-pixel verified geometry of BOTH official Gundam Assemble token borders
+ * (normalized to outer white disc radius R = 1.0, center at (0, 0), guaranteeing
+ * 100% identical physical diameter across Timeline and RWS Funnel tokens).
  *
- * Verified directly by pixel-accurate vector overlay on the user's reference tokens:
- * - Outer white disc: R = 1.000
- * - Inner circular aperture: r = 0.875
- * - 3-fold rotational symmetry (120 deg spacing) at -30 deg (2 o'clock), +90 deg (6 o'clock), +210 deg (10 o'clock)
- * - Each notch cuts from outer arc half-angle 19.8 deg to a flat chord at distance d = 0.725 with half-width 0.275
- * - 3 identical isosceles triangles centered inside each notch at base distance 0.774, half-base 0.122, height 0.110
- * - Blue team: right triangle solid, left & bottom hollow
- * - Red team: left triangle solid, right & bottom hollow
+ * 1. Timeline Token (3-fold rotational symmetry):
+ *    - Outer white disc: R = 1.000
+ *    - Inner circular aperture: r = 0.875
+ *    - 3 symmetric cutouts at -30 deg (2 o'clock), +90 deg (6 o'clock), +210 deg (10 o'clock)
+ *    - Half-angle 19.8 deg, chord distance 0.725, chord half-width 0.275
+ *    - 3 triangles at base distance 0.774, half-base 0.122, height 0.110
+ *    - Blue: right solid; Red: left solid
+ *
+ * 2. Remote Weapon System / Funnel Token (RWS):
+ *    - Outer white disc: R = 1.000 (exact same size as Timeline Token!)
+ *    - Outer white margin: 0.924 .. 1.000
+ *    - Thick metallic conic-gradient colored ring: 0.782 .. 0.924
+ *    - Single asymmetric inner chord tab: chord distance 0.650, half-angle 28.5 deg, radial step walls
+ *    - Red RWS: tab centered at 210 deg (upper-left) with warm coral highlight at ~130 deg & dark ruby fold at ~210 deg
+ *    - Blue RWS: tab centered at 30 deg (lower-right, 180 deg symmetry) with sky-blue highlight at ~312 deg & dark navy fold at ~32 deg
+ *    - Crisp luminous inner rim bevel along the inner aperture path
  */
 
 export const TOKEN_GEOMETRY = {
@@ -27,6 +36,17 @@ export const TOKEN_GEOMETRY = {
   INNER_STROKE_RATIO: 0.026,
   TRI_STROKE_RATIO: 0.02,
   OUTER_RIM_RATIO: 0.011,
+} as const;
+
+export const RWS_GEOMETRY = {
+  R_OUTER: 1.0,
+  R_RING_OUTER: 0.924,
+  R_RING_INNER: 0.782,
+  CHORD_D: 0.65,
+  HALF_ANG_DEG: 28.5,
+  INNER_BEVEL_RATIO: 0.017,
+  INNER_GLINT_RATIO: 0.007,
+  OUTER_RIM_RATIO: 0.009,
 } as const;
 
 export const TEAM_PALETTES: Record<
@@ -81,9 +101,9 @@ function rotPt(
 }
 
 /**
- * Traces the exact 3-fold sculpted inner aperture path on a 2D canvas context.
+ * Traces the exact 3-fold sculpted Timeline inner aperture path.
  */
-export function traceInnerAperturePath(
+export function traceTimelineAperturePath(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -107,16 +127,58 @@ export function traceInnerAperturePath(
       endRad += Math.PI * 2;
     }
 
-    // Arc clockwise from previous cutout exit to current cutout entry
     ctx.arc(cx, cy, rInner, startRad, endRad, false);
 
-    // Cutout inner flat chord (clockwise increasing angle goes from +wIn to -wIn in local coords)
     const [x1, y1] = rotPt(cx, cy, R, wIn, d, currCenter);
     const [x2, y2] = rotPt(cx, cy, R, -wIn, d, currCenter);
     ctx.lineTo(x1, y1);
     ctx.lineTo(x2, y2);
   }
   ctx.closePath();
+}
+
+/**
+ * Traces the exact RWS Funnel inner aperture path (circle with single beveled chord tab).
+ * Does NOT call beginPath() if subPathOnly is true so it can be combined into an evenodd ring!
+ */
+export function traceRwsAperturePath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  R: number,
+  notchCenterDeg: number,
+  subPathOnly = false,
+): void {
+  const rIn = RWS_GEOMETRY.R_RING_INNER * R;
+  const halfAng = RWS_GEOMETRY.HALF_ANG_DEG;
+  const chordEndR = (RWS_GEOMETRY.CHORD_D * R) / Math.cos(degToRad(halfAng));
+
+  const startRad = degToRad(notchCenterDeg + halfAng);
+  const endRad = degToRad(notchCenterDeg - halfAng + 360);
+
+  const rad1 = degToRad(notchCenterDeg - halfAng);
+  const rad2 = degToRad(notchCenterDeg + halfAng);
+  const x1 = cx + chordEndR * Math.cos(rad1);
+  const y1 = cy + chordEndR * Math.sin(rad1);
+  const x2 = cx + chordEndR * Math.cos(rad2);
+  const y2 = cy + chordEndR * Math.sin(rad2);
+
+  if (!subPathOnly) {
+    ctx.beginPath();
+  } else {
+    ctx.moveTo(cx + rIn * Math.cos(startRad), cy + rIn * Math.sin(startRad));
+  }
+  ctx.arc(cx, cy, rIn, startRad, endRad, false);
+  ctx.lineTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.closePath();
+}
+
+function resolveRwsNotchCenterDeg(team: FactionTeam, mode: RwsNotchMode): number {
+  if (mode === 'top-left') return 210;
+  if (mode === 'bottom-right') return 30;
+  // Authentic official RWS reference default: Red = upper-left (210 deg), Blue = lower-right (30 deg)
+  return team === 'red' ? 210 : 30;
 }
 
 function resolveTriangleFillState(
@@ -132,11 +194,65 @@ function resolveTriangleFillState(
   if (mode === 'left-solid') {
     return { right: false, bottom: false, left: true };
   }
-  // Authentic official reference default:
-  // Blue = right triangle solid; Red = left triangle solid; bottom always hollow
   return team === 'blue'
     ? { right: true, bottom: false, left: false }
     : { right: false, bottom: false, left: true };
+}
+
+function createRwsMetallicGradient(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  R: number,
+  team: FactionTeam,
+): CanvasGradient {
+  // Use native conic gradient when available for exact 360-deg reference specular sweep
+  if (typeof ctx.createConicGradient === 'function') {
+    const conic = ctx.createConicGradient(0, cx, cy);
+    if (team === 'red') {
+      // Exact stops sampled from official Red RWS ring (0 deg = 3 o'clock, clockwise)
+      conic.addColorStop(0.0, '#E10318');
+      conic.addColorStop(0.055, '#C40610');
+      conic.addColorStop(0.11, '#8A0605'); // lower-right deep metallic ruby sheen
+      conic.addColorStop(0.165, '#BF050A');
+      conic.addColorStop(0.21, '#E61316');
+      conic.addColorStop(0.285, '#EE6B3B');
+      conic.addColorStop(0.36, '#F48C5C'); // lower-left bright warm coral specular highlight
+      conic.addColorStop(0.435, '#EE6637');
+      conic.addColorStop(0.5, '#E20E14');
+      conic.addColorStop(0.583, '#7C0004'); // upper-left chord tab deep crimson shadow
+      conic.addColorStop(0.665, '#E40216');
+      conic.addColorStop(0.84, '#E7041A');
+      conic.addColorStop(1.0, '#E10318');
+    } else {
+      // Exact stops sampled from official Blue RWS ring (180-deg lighting counterpart)
+      conic.addColorStop(0.0, '#046BB8');
+      conic.addColorStop(0.088, '#013B6B'); // lower-right chord tab deep navy shadow
+      conic.addColorStop(0.168, '#027BC5');
+      conic.addColorStop(0.37, '#0280CE');
+      conic.addColorStop(0.535, '#0272B9');
+      conic.addColorStop(0.61, '#013F74'); // upper-left deep metallic navy sheen
+      conic.addColorStop(0.695, '#006AB8');
+      conic.addColorStop(0.79, '#349ADA');
+      conic.addColorStop(0.865, '#6FB2E5'); // upper-right bright ice-blue specular highlight
+      conic.addColorStop(0.935, '#228DD2');
+      conic.addColorStop(1.0, '#046BB8');
+    }
+    return conic;
+  }
+
+  // Fallback linear gradient for legacy engines without createConicGradient
+  const lin = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+  if (team === 'red') {
+    lin.addColorStop(0, '#8A0005');
+    lin.addColorStop(0.5, '#E6091B');
+    lin.addColorStop(1, '#F28655');
+  } else {
+    lin.addColorStop(0, '#6FB2E5');
+    lin.addColorStop(0.5, '#007CC6');
+    lin.addColorStop(1, '#013B6B');
+  }
+  return lin;
 }
 
 export interface RenderTokenOptions {
@@ -153,7 +269,8 @@ export interface RenderTokenOptions {
 }
 
 /**
- * Renders the exact HD Gundam Assemble Timeline Token onto any HTMLCanvasElement.
+ * Renders either the HD Gundam Assemble Timeline Token or RWS Funnel Token
+ * onto any HTMLCanvasElement at identical outer physical dimensions.
  */
 export function renderTokenToCanvas(
   canvas: HTMLCanvasElement,
@@ -182,10 +299,11 @@ export function renderTokenToCanvas(
 
   const team = teamOverride ?? item.team;
   const palette = TEAM_PALETTES[team];
+  const isRws = item.tokenKind === 'rws';
   const cx = size / 2;
   const cy = size / 2;
 
-  // Compute outer white disc radius R
+  // Compute outer white disc radius R (IDENTICAL across Timeline and RWS tokens!)
   const R = includeShadow
     ? size * 0.448
     : size * (0.494 / (1 + bleedRatio));
@@ -200,7 +318,7 @@ export function renderTokenToCanvas(
     ctx.restore();
   }
 
-  // 2. Outer white token disc (with optional display drop shadow matching the reference)
+  // 2. Outer white token disc (with optional display drop shadow)
   ctx.save();
   if (includeShadow) {
     ctx.shadowColor = 'rgba(15, 23, 42, 0.24)';
@@ -214,15 +332,26 @@ export function renderTokenToCanvas(
   ctx.fill();
   ctx.restore();
 
-  // 3. Clipped inner aperture: backdrop + user portrait + bottom vignette + unit name
+  const notchCenterDeg = resolveRwsNotchCenterDeg(team, item.rwsNotchMode);
+  const rInner = (isRws ? RWS_GEOMETRY.R_RING_INNER : TOKEN_GEOMETRY.R_INNER) * R;
+
+  // 3. Clipped inner aperture: backdrop + user image + optional vignette + optional unit name
   ctx.save();
-  traceInnerAperturePath(ctx, cx, cy, R);
+  if (isRws) {
+    traceRwsAperturePath(ctx, cx, cy, R, notchCenterDeg, false);
+  } else {
+    traceTimelineAperturePath(ctx, cx, cy, R);
+  }
   ctx.clip();
 
-  const rInner = TOKEN_GEOMETRY.R_INNER * R;
-
-  // 3a. Authentic deep faction radial backdrop
-  if (item.useFactionBackdrop) {
+  // 3a. Inner backdrop
+  if (item.backdropStyle === 'rws-gray') {
+    const grad = ctx.createRadialGradient(cx, cy, rInner * 0.06, cx, cy, rInner * 1.05);
+    grad.addColorStop(0, '#9DA4AC');
+    grad.addColorStop(0.58, '#838B94');
+    grad.addColorStop(1, '#5D6670');
+    ctx.fillStyle = grad;
+  } else if (item.backdropStyle === 'team') {
     const grad = ctx.createRadialGradient(
       cx,
       cy - rInner * 0.08,
@@ -235,22 +364,24 @@ export function renderTokenToCanvas(
     grad.addColorStop(0.58, palette.backdropMid);
     grad.addColorStop(1, palette.backdropOuter);
     ctx.fillStyle = grad;
-    ctx.fillRect(cx - rInner - 2, cy - rInner - 2, rInner * 2 + 4, rInner * 2 + 4);
   } else {
-    ctx.fillStyle = '#0A0D12';
-    ctx.fillRect(cx - rInner - 2, cy - rInner - 2, rInner * 2 + 4, rInner * 2 + 4);
+    ctx.fillStyle = '#11161F';
   }
+  ctx.fillRect(cx - rInner - 4, cy - rInner - 4, rInner * 2 + 8, rInner * 2 + 8);
 
-  // 3b. Portrait artwork (either processed bg-removed canvas or original image)
+  // 3b. Portrait / funnel artwork
   const source: CanvasImageSource =
     item.removeBg && item.processedCanvas ? item.processedCanvas : item.image;
   const srcW =
-    source instanceof HTMLCanvasElement ? source.width : item.image.naturalWidth || item.image.width;
+    source instanceof HTMLCanvasElement
+      ? source.width
+      : item.image.naturalWidth || item.image.width;
   const srcH =
-    source instanceof HTMLCanvasElement ? source.height : item.image.naturalHeight || item.image.height;
+    source instanceof HTMLCanvasElement
+      ? source.height
+      : item.image.naturalHeight || item.image.height;
 
   if (srcW > 0 && srcH > 0) {
-    // Base size fits shorter or larger dim relative to aperture diameter
     const apertureDiam = rInner * 2;
     const maxDim = Math.max(srcW, srcH);
     const baseScale = apertureDiam / maxDim;
@@ -266,7 +397,7 @@ export function renderTokenToCanvas(
     ctx.restore();
   }
 
-  // 3c. Subtle bottom dark vignette so white text always reads cleanly like official tokens
+  // 3c. Optional bottom dark vignette
   if (item.vignette > 0) {
     const vigAlpha = Math.min(1, Math.max(0, item.vignette / 100));
     const vigGrad = ctx.createLinearGradient(
@@ -282,16 +413,47 @@ export function renderTokenToCanvas(
     ctx.fillRect(cx - rInner - 2, cy, rInner * 2 + 4, rInner + 4);
   }
 
-  // 3d. Authentic unit name typography (1 or 2 lines, bold white with dark outline)
+  // 3d. Unit / Weapon name typography (default ON for Timeline, optional for RWS)
   if (item.showName && item.name.trim().length > 0) {
-    drawUnitName(ctx, cx, cy, R, item.name, item.fontScale);
+    drawUnitName(ctx, cx, cy, R, rInner, item.name, item.fontScale, isRws);
   }
 
   ctx.restore();
 
-  // 4. Inner aperture crisp team-colored border stroke
+  // 4. Frame overlay specific to token kind
+  if (isRws) {
+    renderRwsFrame(ctx, cx, cy, R, team, notchCenterDeg);
+  } else {
+    renderTimelineFrame(ctx, cx, cy, R, team, item.triangleMode);
+  }
+
+  // 5. Subtle crisp outer cool-silver rim hairline
+  if (showOuterRim) {
+    ctx.save();
+    const rimRatio = isRws ? RWS_GEOMETRY.OUTER_RIM_RATIO : TOKEN_GEOMETRY.OUTER_RIM_RATIO;
+    const rimW = R * rimRatio;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R - rimW * 0.5, 0, Math.PI * 2);
+    ctx.strokeStyle = isRws ? '#C6CCD4' : '#CFD5DC';
+    ctx.lineWidth = rimW;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function renderTimelineFrame(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  R: number,
+  team: FactionTeam,
+  triangleMode: TriangleMode,
+): void {
+  const palette = TEAM_PALETTES[team];
+
+  // Inner aperture crisp team-colored border stroke
   ctx.save();
-  traceInnerAperturePath(ctx, cx, cy, R);
+  traceTimelineAperturePath(ctx, cx, cy, R);
   ctx.strokeStyle = palette.border;
   ctx.lineWidth = R * TOKEN_GEOMETRY.INNER_STROKE_RATIO;
   ctx.lineJoin = 'miter';
@@ -299,8 +461,8 @@ export function renderTokenToCanvas(
   ctx.stroke();
   ctx.restore();
 
-  // 5. Three directional triangles on the white bezel (exact 120-deg symmetric placement)
-  const triStates = resolveTriangleFillState(team, item.triangleMode);
+  // Three directional triangles on the white bezel (exact 120-deg symmetric placement)
+  const triStates = resolveTriangleFillState(team, triangleMode);
   const triConfig: Array<{ deg: number; solid: boolean }> = [
     { deg: TOKEN_GEOMETRY.CUT_CENTERS_DEG[0], solid: triStates.right },
     { deg: TOKEN_GEOMETRY.CUT_CENTERS_DEG[1], solid: triStates.bottom },
@@ -331,7 +493,6 @@ export function renderTokenToCanvas(
     if (tri.solid) {
       ctx.fillStyle = palette.border;
       ctx.fill();
-      // Subtle half-stroke matches optical footprint of hollow triangles
       ctx.strokeStyle = palette.border;
       ctx.lineWidth = R * (TOKEN_GEOMETRY.TRI_STROKE_RATIO * 0.55);
       ctx.stroke();
@@ -344,18 +505,42 @@ export function renderTokenToCanvas(
     }
     ctx.restore();
   }
+}
 
-  // 6. Subtle crisp outer cool-silver rim hairline matching the reference disc edge
-  if (showOuterRim) {
-    ctx.save();
-    const rimW = R * TOKEN_GEOMETRY.OUTER_RIM_RATIO;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R - rimW * 0.5, 0, Math.PI * 2);
-    ctx.strokeStyle = '#CFD5DC';
-    ctx.lineWidth = rimW;
-    ctx.stroke();
-    ctx.restore();
-  }
+function renderRwsFrame(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  R: number,
+  team: FactionTeam,
+  notchCenterDeg: number,
+): void {
+  const rRingOuter = RWS_GEOMETRY.R_RING_OUTER * R;
+
+  // 1. Thick metallic conic-gradient colored ring (outer circle minus inner beveled aperture via evenodd)
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, rRingOuter, 0, Math.PI * 2, false);
+  traceRwsAperturePath(ctx, cx, cy, R, notchCenterDeg, true);
+  ctx.fillStyle = createRwsMetallicGradient(ctx, cx, cy, R, team);
+  ctx.fill('evenodd');
+  ctx.restore();
+
+  // 2. Luminous pastel-tinted metallic inner bevel rim along the inner sculpted edge
+  ctx.save();
+  traceRwsAperturePath(ctx, cx, cy, R, notchCenterDeg, false);
+  ctx.strokeStyle =
+    team === 'red' ? 'rgba(255, 214, 200, 0.88)' : 'rgba(210, 236, 255, 0.88)';
+  ctx.lineWidth = R * RWS_GEOMETRY.INNER_BEVEL_RATIO;
+  ctx.lineJoin = 'miter';
+  ctx.miterLimit = 4;
+  ctx.stroke();
+
+  // Fine bright inner white crisp edge glint
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = R * RWS_GEOMETRY.INNER_GLINT_RATIO;
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawUnitName(
@@ -363,8 +548,10 @@ function drawUnitName(
   cx: number,
   cy: number,
   R: number,
+  rInner: number,
   rawName: string,
   fontScale: number,
+  isRws: boolean,
 ): void {
   const lines = rawName
     .split('\n')
@@ -375,21 +562,21 @@ function drawUnitName(
   if (lines.length === 0) return;
 
   const isTwoLines = lines.length === 2;
-  // Base font size matched to reference tokens (GUNDAM ~0.185R, CHAR'S ZAKU II ~0.172R)
-  let fontSize = R * (isTwoLines ? 0.172 : 0.19) * fontScale;
+  const scaleFactor = isRws ? 0.88 : 1.0;
+  let fontSize = R * (isTwoLines ? 0.172 : 0.19) * fontScale * scaleFactor;
 
-  // Vertical anchor positions matching reference tokens above the +0.725R bottom pedestal
+  const yBottomAnchor = isRws ? cy + R * 0.52 : cy + R * 0.58;
   const yPositions = isTwoLines
-    ? [cy + R * 0.405, cy + R * 0.575]
-    : [cy + R * 0.525];
+    ? [yBottomAnchor - fontSize * 0.96, yBottomAnchor]
+    : [isRws ? cy + R * 0.50 : cy + R * 0.545];
 
   const fontFamily = `'Barlow', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif`;
+  const rInnerNorm = rInner / R;
 
-  // Auto-shrink font size if any line exceeds the safe chord width inside the circle at its Y
   for (let i = 0; i < lines.length; i++) {
     const dyNorm = Math.abs(yPositions[i] - cy) / R;
-    const chordHalf = Math.sqrt(Math.max(0.05, TOKEN_GEOMETRY.R_INNER ** 2 - dyNorm ** 2));
-    const maxSafeWidth = chordHalf * 2 * R * 0.84;
+    const chordHalf = Math.sqrt(Math.max(0.05, rInnerNorm ** 2 - dyNorm ** 2));
+    const maxSafeWidth = chordHalf * 2 * R * 0.82;
 
     ctx.font = `800 ${fontSize}px ${fontFamily}`;
     const measured = ctx.measureText(lines[i]).width;
@@ -398,10 +585,9 @@ function drawUnitName(
     }
   }
 
-  // Recompute subtle line spacing when scaled down
   const finalYPositions = isTwoLines
-    ? [cy + R * 0.58 - fontSize * 0.96, cy + R * 0.58]
-    : [cy + R * 0.545];
+    ? [yBottomAnchor - fontSize * 0.96, yBottomAnchor]
+    : [isRws ? cy + R * 0.50 : cy + R * 0.545];
 
   ctx.save();
   ctx.font = `800 ${fontSize}px ${fontFamily}`;
@@ -414,7 +600,6 @@ function drawUnitName(
     const text = lines[i];
     const y = finalYPositions[i];
 
-    // Thick dark crisp outline + subtle elevation shadow behind white fill
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
     ctx.shadowBlur = fontSize * 0.18;
@@ -425,16 +610,12 @@ function drawUnitName(
     ctx.strokeText(text, cx, y);
     ctx.restore();
 
-    // Pure white fill
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(text, cx, y);
   }
   ctx.restore();
 }
 
-/**
- * Generates an SVG preview string for crisp vector display or reference checking.
- */
 export function renderTokenToBlob(
   item: TokenItem,
   options: RenderTokenOptions,

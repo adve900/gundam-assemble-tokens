@@ -150,7 +150,7 @@ export function buildPrintSheets(
     ctx.font = `500 ${Math.round(mmToPx(2.8))}px 'Noto Sans SC', sans-serif`;
     ctx.textBaseline = 'middle';
     ctx.fillText(
-      `高达汇战 Timeline 头像指示物  |  直径 ${settings.diameterMm} mm  |  300 DPI 实际尺寸打印 (请勾选 100% 原始比例)  |  第 ${p + 1} / ${totalPages} 页`,
+      `高达汇战指示物（Timeline / 浮游炮等径） |  直径 ${settings.diameterMm} mm  |  300 DPI 实际尺寸打印 (请勾选 100% 原始比例)  |  第 ${p + 1} / ${totalPages} 页`,
       mmToPx(marginMm),
       footerY,
     );

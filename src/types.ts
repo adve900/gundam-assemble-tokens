@@ -1,9 +1,17 @@
+export type TokenKind = 'timeline' | 'rws';
+
 export type FactionTeam = 'blue' | 'red';
 
 export type TriangleMode = 'auto' | 'right-solid' | 'left-solid' | 'all-hollow';
 
+export type RwsNotchMode = 'auto' | 'top-left' | 'bottom-right';
+
+export type BackdropStyle = 'team' | 'rws-gray' | 'dark';
+
 export interface TokenItem {
   id: string;
+  /** Token frame type: official Timeline avatar or official Remote Weapon System (Funnel) */
+  tokenKind: TokenKind;
   /** Original filename or preset key */
   sourceName: string;
   /** Object URL or static URL for the original uploaded image */
@@ -19,10 +27,12 @@ export interface TokenItem {
   showName: boolean;
   /** Relative font size multiplier (0.7 - 1.35) */
   fontScale: number;
-  /** Faction team (Blue = Federation / right solid triangle, Red = Zeon / left solid triangle) */
+  /** Faction team (Blue / Red) */
   team: FactionTeam;
-  /** Triangle solid indicator mode */
+  /** Timeline triangle solid indicator mode */
   triangleMode: TriangleMode;
+  /** RWS inner chord tab placement (auto = Red top-left 210 deg, Blue bottom-right 30 deg) */
+  rwsNotchMode: RwsNotchMode;
   /** Pan offset in normalized aperture radius units (-1 to +1) */
   offsetX: number;
   offsetY: number;
@@ -38,8 +48,8 @@ export interface TokenItem {
   detectedSolidBg: boolean;
   /** Bottom vignette strength behind unit text (0 - 100) */
   vignette: number;
-  /** Use authentic dark faction radial backdrop behind transparent images */
-  useFactionBackdrop: boolean;
+  /** Inner aperture backdrop preset */
+  backdropStyle: BackdropStyle;
   /** Whether smart crop focused bust (for tall renders) or full subject */
   cropMode: 'bust' | 'fit';
 }

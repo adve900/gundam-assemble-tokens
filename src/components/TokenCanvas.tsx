@@ -57,6 +57,7 @@ export const TokenCanvas: React.FC<TokenCanvasProps> = ({
     };
   }, [
     item,
+    item.tokenKind,
     item.image,
     item.processedCanvas,
     item.name,
@@ -64,13 +65,14 @@ export const TokenCanvas: React.FC<TokenCanvasProps> = ({
     item.fontScale,
     item.team,
     item.triangleMode,
+    item.rwsNotchMode,
     item.offsetX,
     item.offsetY,
     item.scale,
     item.flipX,
     item.removeBg,
     item.vignette,
-    item.useFactionBackdrop,
+    item.backdropStyle,
     renderSize,
     includeShadow,
     teamOverride,
@@ -111,7 +113,8 @@ export const TokenCanvas: React.FC<TokenCanvasProps> = ({
     const state = dragStateRef.current;
     if (!state || !interactive || !onPanZoom || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
-    const effectiveRadiusPx = rect.width * (includeShadow ? 0.448 : 0.494) * 0.875;
+    const innerRatio = item.tokenKind === 'rws' ? 0.782 : 0.875;
+    const effectiveRadiusPx = rect.width * (includeShadow ? 0.448 : 0.494) * innerRatio;
     if (effectiveRadiusPx <= 0) return;
 
     const dx = (e.clientX - state.startX) / effectiveRadiusPx;

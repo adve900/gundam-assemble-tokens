@@ -14,7 +14,15 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { ExportSettings, FactionTeam, TokenItem, TriangleMode } from './types';
+import type {
+  BackdropStyle,
+  ExportSettings,
+  FactionTeam,
+  RwsNotchMode,
+  TokenItem,
+  TokenKind,
+  TriangleMode,
+} from './types';
 import {
   computeSmartFraming,
   detectSolidBorderBg,
@@ -53,6 +61,7 @@ async function createTokenFromImage(
   originalSrc: string,
   sourceName: string,
   defaultTeam: FactionTeam,
+  tokenKind: TokenKind,
   overrideName?: string,
 ): Promise<TokenItem> {
   const solidCheck = detectSolidBorderBg(img);
@@ -61,20 +70,23 @@ async function createTokenFromImage(
     ? removeEdgeBackground(img, defaultTol)
     : null;
   const activeSource = processedCanvas ?? img;
-  const framing = computeSmartFraming(activeSource, 'bust');
+  const cropMode = tokenKind === 'rws' ? 'fit' : 'bust';
+  const framing = computeSmartFraming(activeSource, cropMode);
 
   return {
     id: makeId(),
+    tokenKind,
     sourceName,
     originalSrc,
     image: img,
     processedCanvas,
     processedTolerance: defaultTol,
     name: overrideName ?? extractUnitName(sourceName),
-    showName: true,
+    showName: tokenKind === 'timeline',
     fontScale: 1,
     team: defaultTeam,
     triangleMode: 'auto',
+    rwsNotchMode: 'auto',
     offsetX: framing.offsetX,
     offsetY: framing.offsetY,
     scale: framing.scale,
@@ -82,15 +94,16 @@ async function createTokenFromImage(
     removeBg: solidCheck.recommended,
     bgTolerance: defaultTol,
     detectedSolidBg: solidCheck.recommended,
-    vignette: 72,
-    useFactionBackdrop: true,
-    cropMode: 'bust',
+    vignette: tokenKind === 'timeline' ? 72 : 0,
+    backdropStyle: tokenKind === 'rws' ? 'rws-gray' : 'team',
+    cropMode,
   };
 }
 
 export default function App() {
   const [items, setItems] = useState<TokenItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [defaultTokenKind, setDefaultTokenKind] = useState<TokenKind>('timeline');
   const [previewMode, setPreviewMode] = useState<'single' | 'dual'>('dual');
   const [stageBg, setStageBg] = useState<'grid' | 'light' | 'dark'>('grid');
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
@@ -109,6 +122,11 @@ export default function App() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const nextTeamRef = useRef<FactionTeam>('blue');
+  const defaultKindRef = useRef<TokenKind>('timeline');
+
+  useEffect(() => {
+    defaultKindRef.current = defaultTokenKind;
+  }, [defaultTokenKind]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -116,14 +134,15 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
 
-  // Load two clean built-in HD demo mecha portraits on startup so both Blue & Red borders shine immediately
+  // Preload 3 crisp examples: Blue Timeline, Red Timeline, and RWS Funnel so users can inspect both borders immediately
   useEffect(() => {
     let cancelled = false;
     async function loadInitialSamples() {
       try {
-        const [blueImg, redImg] = await Promise.all([
+        const [blueImg, redImg, funnelImg] = await Promise.all([
           loadImageFromUrl('./samples/sample-blue.jpg'),
           loadImageFromUrl('./samples/sample-red.jpg'),
+          loadImageFromUrl('./samples/sample-funnel.svg'),
         ]);
         if (cancelled) return;
 
@@ -132,6 +151,7 @@ export default function App() {
           './samples/sample-blue.jpg',
           'GUNDAM.jpg',
           'blue',
+          'timeline',
           'GUNDAM',
         );
         blueItem.scale = 1.15;
@@ -142,15 +162,28 @@ export default function App() {
           './samples/sample-red.jpg',
           'CHARS_ZAKU_II.jpg',
           'red',
+          'timeline',
           "CHAR'S\nZAKU II",
         );
         redItem.scale = 1.16;
         redItem.offsetY = 0.08;
 
-        setItems([blueItem, redItem]);
+        const rwsItem = await createTokenFromImage(
+          funnelImg,
+          './samples/sample-funnel.svg',
+          'RWS_FUNNEL.svg',
+          'red',
+          'rws',
+          'RWS FUNNEL',
+        );
+        rwsItem.scale = 1.12;
+        rwsItem.offsetX = 0;
+        rwsItem.offsetY = 0.04;
+
+        setItems([blueItem, redItem, rwsItem]);
         setSelectedId(blueItem.id);
       } catch {
-        // Silently allow blank workspace if samples fail to load
+        // Allow clean empty workspace if samples cannot be fetched
       }
     }
     loadInitialSamples();
@@ -187,6 +220,22 @@ export default function App() {
     },
     [activeItem, updateItem],
   );
+
+  // Switching an item's token kind also updates sensible defaults (backdrop, text visibility, vignette)
+  const handleSwitchTokenKind = (nextKind: TokenKind) => {
+    setDefaultTokenKind(nextKind);
+    if (!activeItem) return;
+    updateItem(activeItem.id, (prev) => {
+      if (prev.tokenKind === nextKind) return prev;
+      return {
+        ...prev,
+        tokenKind: nextKind,
+        showName: nextKind === 'timeline',
+        vignette: nextKind === 'timeline' ? 72 : 0,
+        backdropStyle: nextKind === 'rws' ? 'rws-gray' : 'team',
+      };
+    });
+  };
 
   const handleToggleRemoveBg = (enabled: boolean) => {
     if (!activeItem) return;
@@ -239,12 +288,12 @@ export default function App() {
     });
   };
 
-  // Ingest one or many image files automatically
+  // Ingest one or many image files automatically using the current active token kind
   const ingestFiles = useCallback(
     async (fileList: FileList | File[], replaceActiveId?: string) => {
       const imageFiles = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
       if (imageFiles.length === 0) {
-        showToast('请放入 PNG、JPG 或 WebP 格式图片');
+        showToast('请放入 PNG、JPG、SVG 或 WebP 格式图片');
         return;
       }
 
@@ -255,13 +304,15 @@ export default function App() {
           const url = URL.createObjectURL(file);
           try {
             const img = await loadImageFromUrl(url);
-            const team: FactionTeam = replaceActiveId
-              ? (items.find((i) => i.id === replaceActiveId)?.team ?? 'blue')
-              : nextTeamRef.current;
+            const existing = replaceActiveId
+              ? items.find((i) => i.id === replaceActiveId)
+              : null;
+            const kind: TokenKind = existing ? existing.tokenKind : defaultKindRef.current;
+            const team: FactionTeam = existing ? existing.team : nextTeamRef.current;
             if (!replaceActiveId) {
               nextTeamRef.current = team === 'blue' ? 'red' : 'blue';
             }
-            const token = await createTokenFromImage(img, url, file.name, team);
+            const token = await createTokenFromImage(img, url, file.name, team, kind);
             created.push(token);
           } catch {
             URL.revokeObjectURL(url);
@@ -279,19 +330,19 @@ export default function App() {
             prev.map((it) => {
               if (it.id !== replaceActiveId) return it;
               if (it.originalSrc.startsWith('blob:')) URL.revokeObjectURL(it.originalSrc);
-              return { ...replacement, id: it.id, team: it.team };
+              return { ...replacement, id: it.id, team: it.team, tokenKind: it.tokenKind };
             }),
           );
           showToast(`已替换图片并自动构图${replacement.removeBg ? '（已自动去白底）' : ''}`);
         } else {
-          // If the queue only contains the 2 starter demo items and user drops their own images, keep smoothly appending and focus the first new image
           setItems((prev) => [...prev, ...created]);
           setSelectedId(created[0].id);
           const autoBgCount = created.filter((c) => c.removeBg).length;
+          const kindLabel = created[0].tokenKind === 'rws' ? '浮游炮' : 'Timeline';
           showToast(
             created.length === 1
-              ? `已自动生成指示物${autoBgCount > 0 ? '并去除白底' : ''}`
-              : `已批量生成 ${created.length} 枚指示物${autoBgCount > 0 ? `（${autoBgCount} 张自动去白底）` : ''}`,
+              ? `已自动生成${kindLabel}指示物${autoBgCount > 0 ? '并去除白底' : ''}`
+              : `已批量生成 ${created.length} 枚${kindLabel}指示物${autoBgCount > 0 ? `（${autoBgCount} 张自动去白底）` : ''}`,
           );
         }
       } finally {
@@ -345,7 +396,8 @@ export default function App() {
           const f = ci.getAsFile();
           if (f) {
             const ext = f.type.split('/')[1] || 'png';
-            files.push(new File([f], `MOBILE_SUIT.${ext}`, { type: f.type }));
+            const prefix = defaultKindRef.current === 'rws' ? 'RWS_FUNNEL' : 'MOBILE_SUIT';
+            files.push(new File([f], `${prefix}.${ext}`, { type: f.type }));
           }
         }
       }
@@ -368,6 +420,11 @@ export default function App() {
       window.removeEventListener('paste', onPaste);
     };
   }, [ingestFiles]);
+
+  const handleSelectItem = (item: TokenItem) => {
+    setSelectedId(item.id);
+    setDefaultTokenKind(item.tokenKind);
+  };
 
   const handleDeleteItem = (id: string) => {
     setItems((prev) => {
@@ -405,7 +462,11 @@ export default function App() {
     try {
       const teams: FactionTeam[] =
         forceBothTeams || exportSettings.bothTeams ? ['blue', 'red'] : [activeItem.team];
-      const slug = sanitizeFileSlug(activeItem.name, 'gundam_token');
+      const slug = sanitizeFileSlug(
+        activeItem.name,
+        activeItem.tokenKind === 'rws' ? 'rws_funnel' : 'gundam_token',
+      );
+      const kindTag = activeItem.tokenKind;
 
       if (teams.length === 1) {
         const blob = await renderTokenToBlob(activeItem, {
@@ -413,7 +474,7 @@ export default function App() {
           includeShadow: exportSettings.includeShadow,
           teamOverride: teams[0],
         });
-        triggerDownload(blob, `${slug}_${teams[0]}_${exportSettings.size}px.png`);
+        triggerDownload(blob, `${slug}_${kindTag}_${teams[0]}_${exportSettings.size}px.png`);
         showToast(`已导出 ${exportSettings.size}px 高清 PNG`);
       } else {
         for (const t of teams) {
@@ -422,7 +483,7 @@ export default function App() {
             includeShadow: exportSettings.includeShadow,
             teamOverride: t,
           });
-          triggerDownload(blob, `${slug}_${t}_${exportSettings.size}px.png`);
+          triggerDownload(blob, `${slug}_${kindTag}_${t}_${exportSettings.size}px.png`);
         }
         showToast(`已同时导出红蓝双色 ${exportSettings.size}px 高清 PNG`);
       }
@@ -441,7 +502,10 @@ export default function App() {
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const teams: FactionTeam[] = bothTeams ? ['blue', 'red'] : [item.team];
-        const baseSlug = sanitizeFileSlug(item.name, `unit_${i + 1}`);
+        const baseSlug = sanitizeFileSlug(
+          item.name,
+          item.tokenKind === 'rws' ? `rws_${i + 1}` : `unit_${i + 1}`,
+        );
 
         for (const team of teams) {
           const blob = await renderTokenToBlob(item, {
@@ -449,7 +513,7 @@ export default function App() {
             includeShadow: exportSettings.includeShadow,
             teamOverride: team,
           });
-          const rawKey = `${baseSlug}_${team}`;
+          const rawKey = `${baseSlug}_${item.tokenKind}_${team}`;
           const count = usedNames.get(rawKey) ?? 0;
           usedNames.set(rawKey, count + 1);
           const suffix = count > 0 ? `_${count + 1}` : '';
@@ -461,7 +525,7 @@ export default function App() {
       const totalFiles = bothTeams ? items.length * 2 : items.length;
       triggerDownload(
         zipBlob,
-        `gundam-assemble-timeline-tokens-${exportSettings.size}px.zip`,
+        `gundam-assemble-tokens-${exportSettings.size}px.zip`,
       );
       showToast(`已打包导出 ${totalFiles} 枚高清指示物 ZIP`);
     } finally {
@@ -492,6 +556,8 @@ export default function App() {
     144,
     Math.min(286, Math.floor((stageWidth - 88) / 2)),
   );
+
+  const isActiveRws = activeItem?.tokenKind === 'rws';
 
   return (
     <div className="app-shell">
@@ -526,7 +592,7 @@ export default function App() {
             <span className="brand-half is-blue" />
             <span className="brand-half is-red" />
           </div>
-          <h1 className="brand-title">高达汇战 Timeline 指示物</h1>
+          <h1 className="brand-title">高达汇战指示物生成器</h1>
         </div>
 
         <div className="topbar-actions">
@@ -567,21 +633,40 @@ export default function App() {
       <main className="workspace">
         <section className="stage-column">
           <div className="stage-toolbar">
-            <div className="segmented" role="group" aria-label="预览模式">
-              <button
-                type="button"
-                className={previewMode === 'dual' ? 'is-active' : ''}
-                onClick={() => setPreviewMode('dual')}
-              >
-                红蓝双色对比
-              </button>
-              <button
-                type="button"
-                className={previewMode === 'single' ? 'is-active' : ''}
-                onClick={() => setPreviewMode('single')}
-              >
-                单枚大图编辑
-              </button>
+            <div className="stage-toolbar-left">
+              <div className="segmented" role="group" aria-label="指示物边框类型">
+                <button
+                  type="button"
+                  className={(activeItem?.tokenKind ?? defaultTokenKind) === 'timeline' ? 'is-active' : ''}
+                  onClick={() => handleSwitchTokenKind('timeline')}
+                >
+                  Timeline 头像
+                </button>
+                <button
+                  type="button"
+                  className={(activeItem?.tokenKind ?? defaultTokenKind) === 'rws' ? 'is-active' : ''}
+                  onClick={() => handleSwitchTokenKind('rws')}
+                >
+                  浮游炮 (RWS)
+                </button>
+              </div>
+
+              <div className="segmented" role="group" aria-label="预览模式">
+                <button
+                  type="button"
+                  className={previewMode === 'dual' ? 'is-active' : ''}
+                  onClick={() => setPreviewMode('dual')}
+                >
+                  红蓝双色
+                </button>
+                <button
+                  type="button"
+                  className={previewMode === 'single' ? 'is-active' : ''}
+                  onClick={() => setPreviewMode('single')}
+                >
+                  单枚大图
+                </button>
+              </div>
             </div>
 
             <div className="segmented" role="group" aria-label="画布底色">
@@ -616,39 +701,79 @@ export default function App() {
             {activeItem ? (
               previewMode === 'dual' ? (
                 <div className="dual-stage">
-                  <div
-                    className={`dual-slot${activeItem.team === 'blue' ? ' is-selected-team' : ''}`}
-                    onClick={() => patchActive({ team: 'blue' })}
-                  >
-                    <TokenCanvas
-                      item={activeItem}
-                      displaySize={dualCanvasSize}
-                      renderSize={768}
-                      includeShadow={true}
-                      teamOverride="blue"
-                      interactive={true}
-                      onPanZoom={patchActive}
-                      ariaLabel="蓝方高清指示物实时预览，可拖拽平移、滚轮缩放"
-                    />
-                    <span className="dual-caption is-blue">蓝方边框（右实心三角）</span>
-                  </div>
+                  {isActiveRws ? (
+                    <>
+                      <div
+                        className={`dual-slot${activeItem.team === 'red' ? ' is-selected-team' : ''}`}
+                        onClick={() => patchActive({ team: 'red' })}
+                      >
+                        <TokenCanvas
+                          item={activeItem}
+                          displaySize={dualCanvasSize}
+                          renderSize={768}
+                          includeShadow={true}
+                          teamOverride="red"
+                          interactive={true}
+                          onPanZoom={patchActive}
+                          ariaLabel="红方浮游炮指示物实时预览，可拖拽平移、滚轮缩放"
+                        />
+                        <span className="dual-caption is-red">红方浮游炮（左上切口）</span>
+                      </div>
 
-                  <div
-                    className={`dual-slot${activeItem.team === 'red' ? ' is-selected-team' : ''}`}
-                    onClick={() => patchActive({ team: 'red' })}
-                  >
-                    <TokenCanvas
-                      item={activeItem}
-                      displaySize={dualCanvasSize}
-                      renderSize={768}
-                      includeShadow={true}
-                      teamOverride="red"
-                      interactive={true}
-                      onPanZoom={patchActive}
-                      ariaLabel="红方高清指示物实时预览，可拖拽平移、滚轮缩放"
-                    />
-                    <span className="dual-caption is-red">红方边框（左实心三角）</span>
-                  </div>
+                      <div
+                        className={`dual-slot${activeItem.team === 'blue' ? ' is-selected-team' : ''}`}
+                        onClick={() => patchActive({ team: 'blue' })}
+                      >
+                        <TokenCanvas
+                          item={activeItem}
+                          displaySize={dualCanvasSize}
+                          renderSize={768}
+                          includeShadow={true}
+                          teamOverride="blue"
+                          interactive={true}
+                          onPanZoom={patchActive}
+                          ariaLabel="蓝方浮游炮指示物实时预览，可拖拽平移、滚轮缩放"
+                        />
+                        <span className="dual-caption is-blue">蓝方浮游炮（右下切口）</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div
+                        className={`dual-slot${activeItem.team === 'blue' ? ' is-selected-team' : ''}`}
+                        onClick={() => patchActive({ team: 'blue' })}
+                      >
+                        <TokenCanvas
+                          item={activeItem}
+                          displaySize={dualCanvasSize}
+                          renderSize={768}
+                          includeShadow={true}
+                          teamOverride="blue"
+                          interactive={true}
+                          onPanZoom={patchActive}
+                          ariaLabel="蓝方高清指示物实时预览，可拖拽平移、滚轮缩放"
+                        />
+                        <span className="dual-caption is-blue">蓝方边框（右实心三角）</span>
+                      </div>
+
+                      <div
+                        className={`dual-slot${activeItem.team === 'red' ? ' is-selected-team' : ''}`}
+                        onClick={() => patchActive({ team: 'red' })}
+                      >
+                        <TokenCanvas
+                          item={activeItem}
+                          displaySize={dualCanvasSize}
+                          renderSize={768}
+                          includeShadow={true}
+                          teamOverride="red"
+                          interactive={true}
+                          onPanZoom={patchActive}
+                          ariaLabel="红方高清指示物实时预览，可拖拽平移、滚轮缩放"
+                        />
+                        <span className="dual-caption is-red">红方边框（左实心三角）</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="single-stage">
@@ -671,13 +796,13 @@ export default function App() {
               >
                 <ImagePlus size={36} strokeWidth={1.6} />
                 <strong>拖入图片、点击上传，或直接按 Ctrl + V 粘贴</strong>
-                <span>支持多张图片批量导入，自动识别白底、智能居中头胸构图</span>
+                <span>支持 Timeline 头像与浮游炮（RWS）两种等径指示物批量生成</span>
               </button>
             )}
 
             {activeItem && (
               <p className="stage-footnote">
-                直接拖拽头像调整构图，滚轮缩放；支持拖入多张图片或 Ctrl + V 粘贴快速新增
+                直接拖拽调整构图，滚轮缩放；支持拖入多张图片或 Ctrl + V 粘贴，两种指示物保持统一 30mm 尺寸
               </p>
             )}
           </div>
@@ -732,13 +857,13 @@ export default function App() {
                   <div
                     key={item.id}
                     className={`queue-tile${isSelected ? ' is-selected' : ''}`}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => handleSelectItem(item)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setSelectedId(item.id);
+                        handleSelectItem(item);
                       }
                     }}
                   >
@@ -750,7 +875,7 @@ export default function App() {
                       ariaLabel={item.name || item.sourceName}
                     />
                     <span className="queue-tile-name">
-                      {item.name.replace(/\n/g, ' ') || '未命名'}
+                      {item.name.replace(/\n/g, ' ') || (item.tokenKind === 'rws' ? '浮游炮' : '未命名')}
                     </span>
 
                     <div
@@ -787,13 +912,30 @@ export default function App() {
             <>
               <div className="inspector-group">
                 <div className="inspector-head">
-                  <h2>阵营边框</h2>
+                  <h2>边框类型与阵营</h2>
                   <button
                     type="button"
                     className="text-action"
                     onClick={() => replaceInputRef.current?.click()}
                   >
                     更换当前图片
+                  </button>
+                </div>
+
+                <div className="segmented" role="group" aria-label="切换指示物边框">
+                  <button
+                    type="button"
+                    className={activeItem.tokenKind === 'timeline' ? 'is-active' : ''}
+                    onClick={() => handleSwitchTokenKind('timeline')}
+                  >
+                    Timeline 头像
+                  </button>
+                  <button
+                    type="button"
+                    className={activeItem.tokenKind === 'rws' ? 'is-active' : ''}
+                    onClick={() => handleSwitchTokenKind('rws')}
+                  >
+                    浮游炮 (RWS)
                   </button>
                 </div>
 
@@ -820,33 +962,57 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="control-block">
-                  <label className="control-label">实心方向三角</label>
-                  <div className="segmented">
-                    {(
-                      [
-                        ['auto', '跟随阵营'],
-                        ['right-solid', '右实心'],
-                        ['left-solid', '左实心'],
-                        ['all-hollow', '全空心'],
-                      ] as Array<[TriangleMode, string]>
-                    ).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        className={activeItem.triangleMode === mode ? 'is-active' : ''}
-                        onClick={() => patchActive({ triangleMode: mode })}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                {activeItem.tokenKind === 'timeline' ? (
+                  <div className="control-block">
+                    <label className="control-label">实心方向三角</label>
+                    <div className="segmented">
+                      {(
+                        [
+                          ['auto', '跟随阵营'],
+                          ['right-solid', '右实心'],
+                          ['left-solid', '左实心'],
+                          ['all-hollow', '全空心'],
+                        ] as Array<[TriangleMode, string]>
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={activeItem.triangleMode === mode ? 'is-active' : ''}
+                          onClick={() => patchActive({ triangleMode: mode })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="control-block">
+                    <label className="control-label">内切口方位</label>
+                    <div className="segmented">
+                      {(
+                        [
+                          ['auto', '跟随阵营'],
+                          ['top-left', '左上切口'],
+                          ['bottom-right', '右下切口'],
+                        ] as Array<[RwsNotchMode, string]>
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={activeItem.rwsNotchMode === mode ? 'is-active' : ''}
+                          onClick={() => patchActive({ rwsNotchMode: mode })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="inspector-group">
                 <div className="inspector-head">
-                  <h2>机体名称</h2>
+                  <h2>{isActiveRws ? '武器名称（可选）' : '机体名称'}</h2>
                   <label className="inline-toggle">
                     <input
                       type="checkbox"
@@ -862,29 +1028,34 @@ export default function App() {
                   className="name-input"
                   value={activeItem.name}
                   disabled={!activeItem.showName}
-                  placeholder="输入机体名，回车支持双行（例如 CHAR'S 换行 ZAKU II）"
+                  placeholder={
+                    isActiveRws
+                      ? '官方浮游炮默认无字，勾选“显示文字”可添加自定义名称'
+                      : "输入机体名，回车支持双行（例如 CHAR'S 换行 ZAKU II）"
+                  }
                   onChange={(e) => patchActive({ name: e.target.value })}
                 />
 
-                <div className="control-block">
-                  <label className="control-label">
-                    字号微调
-                    <span className="control-value tabular-nums">
-                      {Math.round(activeItem.fontScale * 100)}%
-                    </span>
-                  </label>
-                  <input
-                    type="range"
-                    min={0.7}
-                    max={1.3}
-                    step={0.02}
-                    disabled={!activeItem.showName}
-                    value={activeItem.fontScale}
-                    onChange={(e) =>
-                      patchActive({ fontScale: Number(e.target.value) })
-                    }
-                  />
-                </div>
+                {activeItem.showName && (
+                  <div className="control-block">
+                    <label className="control-label">
+                      字号微调
+                      <span className="control-value tabular-nums">
+                        {Math.round(activeItem.fontScale * 100)}%
+                      </span>
+                    </label>
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={1.3}
+                      step={0.02}
+                      value={activeItem.fontScale}
+                      onChange={(e) =>
+                        patchActive({ fontScale: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="inspector-group">
@@ -953,7 +1124,7 @@ export default function App() {
                   <label className="switch-row">
                     <span className="switch-label-with-icon">
                       <Sparkles size={15} />
-                      自动去边缘纯色底（适合万代白底图）
+                      自动去边缘纯色底（适合白底设定图）
                     </span>
                     <input
                       type="checkbox"
@@ -983,16 +1154,25 @@ export default function App() {
                 </div>
 
                 <div className="control-block">
-                  <label className="switch-row">
-                    <span>使用阵营深色渐变背景</span>
-                    <input
-                      type="checkbox"
-                      checked={activeItem.useFactionBackdrop}
-                      onChange={(e) =>
-                        patchActive({ useFactionBackdrop: e.target.checked })
-                      }
-                    />
-                  </label>
+                  <label className="control-label">内圈底色</label>
+                  <div className="segmented">
+                    {(
+                      [
+                        ['team', '阵营深色'],
+                        ['rws-gray', '浮游炮金属灰'],
+                        ['dark', '纯深黑'],
+                      ] as Array<[BackdropStyle, string]>
+                    ).map(([style, label]) => (
+                      <button
+                        key={style}
+                        type="button"
+                        className={activeItem.backdropStyle === style ? 'is-active' : ''}
+                        onClick={() => patchActive({ backdropStyle: style })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="control-block">
@@ -1093,7 +1273,7 @@ export default function App() {
           ) : (
             <div className="inspector-empty">
               <ClipboardPaste size={28} strokeWidth={1.6} />
-              <p>放入或粘贴任意机体图片后，即可在此微调红蓝边框、名称与高清导出尺寸。</p>
+              <p>放入或粘贴任意机体或浮游炮图片后，即可在此微调红蓝边框、名称与高清导出尺寸。</p>
             </div>
           )}
         </aside>
@@ -1104,7 +1284,10 @@ export default function App() {
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-overlay-box">
             <Upload size={36} strokeWidth={1.7} />
-            <strong>松开鼠标，自动生成高清 Timeline 指示物</strong>
+            <strong>
+              松开鼠标，自动生成高清
+              {defaultTokenKind === 'rws' ? '浮游炮 (RWS)' : ' Timeline 头像'}指示物
+            </strong>
             <span>支持一次拖入多张图片</span>
           </div>
         </div>

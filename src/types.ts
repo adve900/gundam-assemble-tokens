@@ -65,6 +65,8 @@ export interface PrintSheetSettings {
   diameterMm: number;
   gapMm: number;
   copiesPerItem: number;
+  /** Individual copy counts per token ID (0 skips item; falls back to copiesPerItem) */
+  copiesById: Record<string, number>;
   includeCutMarks: boolean;
   bothTeams: boolean;
   bleedMm: number;

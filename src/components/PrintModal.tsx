@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Printer, X } from 'lucide-react';
+import { Download, Minus, Plus, Printer, X } from 'lucide-react';
 import type { PrintSheetSettings, TokenItem } from '../types';
 import { buildPrintSheets } from '../lib/printSheet';
+import { TokenCanvas } from './TokenCanvas';
 
 interface PrintModalProps {
   open: boolean;
@@ -15,6 +16,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
     diameterMm: 30,
     gapMm: 4,
     copiesPerItem: 1,
+    copiesById: {},
     includeCutMarks: true,
     bothTeams: false,
     bleedMm: 0.5,
@@ -22,6 +24,55 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
   const [pageIdx, setPageIdx] = useState(0);
   const [exporting, setExporting] = useState(false);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync new queue items into copiesById while preserving existing per-item counts
+  useEffect(() => {
+    setSettings((prev) => {
+      let changed = false;
+      const nextMap: Record<string, number> = { ...prev.copiesById };
+      const validIds = new Set(items.map((it) => it.id));
+
+      for (const it of items) {
+        if (nextMap[it.id] === undefined) {
+          nextMap[it.id] = prev.copiesPerItem;
+          changed = true;
+        }
+      }
+      for (const key of Object.keys(nextMap)) {
+        if (!validIds.has(key)) {
+          delete nextMap[key];
+          changed = true;
+        }
+      }
+      return changed ? { ...prev, copiesById: nextMap } : prev;
+    });
+  }, [items]);
+
+  const getItemCopies = (id: string) =>
+    settings.copiesById[id] !== undefined ? settings.copiesById[id] : settings.copiesPerItem;
+
+  const setItemCopies = (id: string, value: number) => {
+    const clamped = Math.max(0, Math.min(99, Math.floor(Number.isFinite(value) ? value : 0)));
+    setSettings((prev) => ({
+      ...prev,
+      copiesById: {
+        ...prev.copiesById,
+        [id]: clamped,
+      },
+    }));
+  };
+
+  const setAllCopies = (count: number) => {
+    const nextMap: Record<string, number> = {};
+    for (const it of items) {
+      nextMap[it.id] = count;
+    }
+    setSettings((prev) => ({
+      ...prev,
+      copiesPerItem: count,
+      copiesById: nextMap,
+    }));
+  };
 
   // Build lightweight 150 DPI preview synchronously so controls stay silky smooth
   const previewResult = useMemo(() => {
@@ -59,7 +110,10 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
 
   if (!open) return null;
 
+  const totalTokens = previewResult?.totalTokens ?? 0;
+
   const handleDownload300Dpi = async () => {
+    if (totalTokens === 0) return;
     setExporting(true);
     try {
       const hiRes = buildPrintSheets(items, settings, 300);
@@ -73,7 +127,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
         const a = document.createElement('a');
         a.href = url;
         const pageSuffix = hiRes.pages.length > 1 ? `_p${i + 1}` : '';
-        a.download = `gundam-assemble-timeline-${settings.paper}-${settings.diameterMm}mm-300dpi${pageSuffix}.png`;
+        a.download = `gundam-assemble-${settings.paper}-${settings.diameterMm}mm-300dpi${pageSuffix}.png`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1500);
       }
@@ -83,6 +137,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
   };
 
   const handleDirectPrint = () => {
+    if (totalTokens === 0) return;
     setExporting(true);
     try {
       const hiRes = buildPrintSheets(items, settings, 300);
@@ -97,7 +152,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>高达汇战 Timeline 指示物打印拼版</title>
+  <title>高达汇战指示物打印拼版</title>
   <style>
     @page { size: ${paperCss}; margin: 0; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -119,6 +174,12 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
       setExporting(false);
     }
   };
+
+  const allSameCount =
+    items.length > 0 &&
+    items.every((it) => getItemCopies(it.id) === getItemCopies(items[0].id))
+      ? getItemCopies(items[0].id)
+      : null;
 
   return (
     <div
@@ -146,6 +207,93 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
         <div className="modal-body">
           <div className="print-sidebar">
             <div className="control-block">
+              <div className="print-copies-header">
+                <label className="control-label">各指示物打印数量</label>
+                <div className="print-quick-set" aria-label="批量统一份数">
+                  {[1, 2, 4, 6].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={`text-action tabular-nums${allSameCount === n ? ' is-blue' : ''}`}
+                      onClick={() => setAllCopies(n)}
+                    >
+                      全×{n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="print-item-list">
+                {items.map((item) => {
+                  const count = getItemCopies(item.id);
+                  const displayName =
+                    item.name.replace(/\n/g, ' ').trim() ||
+                    (item.tokenKind === 'rws' ? '浮游炮指示物' : '未命名机体');
+                  const metaText = `${item.team === 'blue' ? '蓝方' : '红方'} · ${
+                    item.tokenKind === 'rws' ? '浮游炮' : '头像'
+                  }`;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`print-item-row${count === 0 ? ' is-muted' : ''}`}
+                    >
+                      <TokenCanvas
+                        item={item}
+                        displaySize={34}
+                        renderSize={96}
+                        includeShadow={false}
+                        ariaLabel={displayName}
+                      />
+                      <div className="print-item-info">
+                        <span className="print-item-name" title={displayName}>
+                          {displayName}
+                        </span>
+                        <span className="print-item-meta">{metaText}</span>
+                      </div>
+                      <div className="qty-stepper" role="group" aria-label={`${displayName} 打印份数`}>
+                        <button
+                          type="button"
+                          className="qty-btn"
+                          disabled={count <= 0}
+                          aria-label={`减少 ${displayName} 打印份数`}
+                          onClick={() => setItemCopies(item.id, count - 1)}
+                        >
+                          <Minus size={13} />
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={99}
+                          className="qty-input tabular-nums"
+                          aria-label={`${displayName} 份数`}
+                          value={count}
+                          onChange={(e) =>
+                            setItemCopies(
+                              item.id,
+                              e.target.value === '' ? 0 : Number(e.target.value),
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="qty-btn"
+                          disabled={count >= 99}
+                          aria-label={`增加 ${displayName} 打印份数`}
+                          onClick={() => setItemCopies(item.id, count + 1)}
+                        >
+                          <Plus size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="control-hint">
+                可单独设置每枚指示物的印数（设为 0 可跳过）；浮游炮通常可设为 4 到 6 枚。
+              </p>
+            </div>
+
+            <div className="control-block">
               <label className="control-label">纸张规格</label>
               <div className="segmented">
                 <button
@@ -168,7 +316,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
             <div className="control-block">
               <label className="control-label">
                 指示物直径
-                <span className="control-value">{settings.diameterMm} mm</span>
+                <span className="control-value tabular-nums">{settings.diameterMm} mm</span>
               </label>
               <div className="segmented">
                 {[25, 30, 30.5, 32].map((mm) => (
@@ -188,25 +336,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
             </div>
 
             <div className="control-block">
-              <label className="control-label">每台机体份数</label>
-              <div className="segmented">
-                {[1, 2, 4].map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={settings.copiesPerItem === c ? 'is-active' : ''}
-                    onClick={() => setSettings((s) => ({ ...s, copiesPerItem: c }))}
-                  >
-                    ×{c}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="control-block">
               <label className="control-label">
                 裁切出血边
-                <span className="control-value">{settings.bleedMm} mm</span>
+                <span className="control-value tabular-nums">{settings.bleedMm} mm</span>
               </label>
               <input
                 type="range"
@@ -222,7 +354,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
 
             <div className="control-block">
               <label className="switch-row">
-                <span>同时排版红蓝双阵营</span>
+                <span>同时排版红蓝双阵营（各按设定份数）</span>
                 <input
                   type="checkbox"
                   checked={settings.bothTeams}
@@ -254,7 +386,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
                 <div>
                   <span>本次总计</span>
                   <strong>
-                    {previewResult.totalTokens} 枚 / {previewResult.pages.length} 页
+                    {totalTokens} 枚 / {previewResult.pages.length} 页
                   </strong>
                 </div>
               </div>
@@ -264,7 +396,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
               <button
                 type="button"
                 className="btn-primary"
-                disabled={exporting || items.length === 0}
+                disabled={exporting || totalTokens === 0}
                 onClick={handleDownload300Dpi}
               >
                 <Download size={16} />
@@ -273,7 +405,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={exporting || items.length === 0}
+                disabled={exporting || totalTokens === 0}
                 onClick={handleDirectPrint}
               >
                 <Printer size={16} />
@@ -308,7 +440,13 @@ export const PrintModal: React.FC<PrintModalProps> = ({ open, items, onClose }) 
                 </button>
               </div>
             )}
-            <div ref={previewContainerRef} className="print-sheet-frame" />
+            {totalTokens === 0 ? (
+              <div className="print-empty-state">
+                当前所有指示物打印份数均为 0，请在左侧调整至少一枚的打印数量。
+              </div>
+            ) : (
+              <div ref={previewContainerRef} className="print-sheet-frame" />
+            )}
           </div>
         </div>
       </div>

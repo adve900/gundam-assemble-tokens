@@ -41,12 +41,18 @@ export function buildPrintSheets(
   const rows = Math.max(1, Math.floor((usableH + settings.gapMm) / pitchMm));
   const tokensPerPage = cols * rows;
 
-  // Build flat list of print jobs (item + team)
+  // Build flat list of print jobs (item + team) honoring per-token copy counts
   const jobs: Array<{ item: TokenItem; team: FactionTeam }> = [];
   for (const item of items) {
+    const rawCount = settings.copiesById[item.id];
+    const copies = Math.max(
+      0,
+      Math.min(99, Number.isFinite(rawCount) ? Math.floor(rawCount) : settings.copiesPerItem),
+    );
+    if (copies <= 0) continue;
     const teams: FactionTeam[] = settings.bothTeams ? ['blue', 'red'] : [item.team];
     for (const team of teams) {
-      for (let c = 0; c < settings.copiesPerItem; c++) {
+      for (let c = 0; c < copies; c++) {
         jobs.push({ item, team });
       }
     }
